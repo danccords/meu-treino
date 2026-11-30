@@ -122,11 +122,26 @@ svg text{fill:var(--muted);font:7px system-ui}
 .opt svg{width:84px;height:auto;flex-shrink:0}
 .opt.cur{opacity:.45;cursor:default}
 .opt.rm{color:#dc2626;justify-content:center;padding:12px}
+.acct{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.acct b{font-weight:700}
+.acct>b{display:block;font-size:16px;margin-bottom:2px}
+.acct p{margin:0 0 10px;font-size:13px;color:var(--muted)}
+.acct input{width:100%;height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--fg);font:16px system-ui;padding:0 12px;margin-bottom:8px}
+.acct .row2{display:flex;gap:8px}
+.acct .row2 button{flex:1;height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font:600 15px system-ui;cursor:pointer}
+.acct .row2 button.pri{background:var(--accent);border-color:var(--accent);color:#fff}
+.acct .row2 button:disabled{opacity:.5}
+.acct .lnk{border:0;background:none;color:var(--muted);text-decoration:underline;font:13px system-ui;padding:8px 0 0;cursor:pointer}
+.acct .err{color:#dc2626;font-size:13px;margin-top:4px}
+.acct .x{float:right;border:0;background:none;color:var(--muted);font-size:22px;cursor:pointer;margin:-8px -6px 0 0;width:36px;height:36px}
+#acctInfo{font-size:13px;color:var(--muted);margin:14px 4px 0;text-align:center}
+#acctInfo button{border:0;background:none;color:var(--muted);text-decoration:underline;font:13px system-ui;cursor:pointer}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header><h1>Meu Treino</h1><div id="status">Carregando…</div></header>
+  <div id="acct"></div>
   <div class="tabs prof" id="prof"><button data-p="daniel">Daniel</button><button data-p="helo">Helo</button></div>
   <div class="tabs"><button id="tTreino" class="on">Treino</button><button id="tHist">Histórico</button></div>
   <section id="vTreino">
@@ -156,6 +171,7 @@ svg text{fill:var(--muted);font:7px system-ui}
       <div class="hact" style="border:0;padding:0;margin:0"><button id="bkDown">⬇ Baixar backup</button><button id="bkUp">⬆ Restaurar backup</button></div>
       <input type="file" id="bkFile" accept=".json,application/json" hidden>
     </div>
+    <div id="acctInfo"></div>
   </section>
 </div>
 <div id="toast"></div>
@@ -414,7 +430,18 @@ const planOf=()=>plans[prof]?{...DEFAULT_PLANS[prof],...plans[prof]}:DEFAULT_PLA
 const letters=()=>Object.keys(planOf());
 function myDates(){const p=PROFILES[prof].pfx;return Object.keys(sessions).filter(k=>SESS_RE.test(k)&&(p?k.startsWith(p):!k.startsWith('helo_'))).map(k=>k.slice(p.length))}
 
-function cleanList(a){return Array.isArray(a)?a.filter(x=>Array.isArray(x)&&EX[x[0]]).slice(0,15).map(x=>[x[0],String(x[1]||EX[x[0]].s).slice(0,24)]):null}
+function cleanList(a){
+  if(!Array.isArray(a))return null;
+  return a.map(x=>Array.isArray(x)?x:(x&&typeof x==='object'?[x.id,x.s]:null)).filter(x=>x&&EX[x[0]]).slice(0,15).map(x=>[x[0],String(x[1]||EX[x[0]].s).slice(0,24)]);
+}
+// O Firestore não aceita lista dentro de lista: os planos vão como objetos {id,s}
+const listToStore=l=>(l||[]).map(([id,s])=>({id,s}));
+function toStore(id,body){
+  const o=JSON.parse(JSON.stringify(body));
+  if(PLAN_RE.test(id)){for(const L of Object.keys(o.plan||{}))o.plan[L]=listToStore(o.plan[L])}
+  else if(o.plan)o.plan=listToStore(o.plan);
+  return o;
+}
 function cleanPlan(o){
   if(!o||typeof o!=='object')return null;const out={};
   for(const L of ['A','B','C']){const l=cleanList(o[L]);if(l)out[L]=l}
@@ -458,7 +485,7 @@ function loadLocal(){
 }
 function setStatus(){
   const st=document.getElementById('status');st.className='';
-  if(mode==='cloud')st.textContent=dirty.size?'Salvando…':'Salvo ✓';
+  if(mode==='cloud')st.textContent=dirty.size?'Salvando…':(IN_CLAUDE?'Salvo ✓':'Sincronizado ✓');
   else if(mode==='local'){st.textContent=IN_CLAUDE?'Salvo só neste aparelho':'Salvo neste aparelho ✓';st.className=IN_CLAUDE?'warn':''}
   else if(mode==='offline'){st.textContent='Sem conexão — salvo no aparelho';st.className='warn'}
   else st.textContent='Carregando…';
@@ -476,7 +503,7 @@ async function writeOne(id){
   const ref=col.doc(id);let body=null;
   const m=id.match(PLAN_RE);
   if(m){if(plans[m[1]])body={plan:plans[m[1]]}}else if(sessions[id])body=sessions[id];
-  if(body)await ref.set(JSON.parse(JSON.stringify(body)));else await ref.delete();
+  if(body)await ref.set(toStore(id,body));else await ref.delete();
 }
 async function flush(){
   if(flushing||!col)return;flushing=true;
@@ -690,7 +717,7 @@ if(!IN_CLAUDE){
 }
 
 /* ---------- atualização automática (GitHub Pages) ---------- */
-const APP_VERSION='4';
+const APP_VERSION='5';
 async function checkUpdate(){
   if(IN_CLAUDE||location.protocol==='file:')return;
   try{
@@ -705,40 +732,112 @@ async function checkUpdate(){
 checkUpdate();
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkUpdate()});
 
+/* ---------- sincronização ---------- */
+let gotDefinitive=false, unsub=null, loadTimer=null;
+const SYNC_FLAG='meu-treino-sync-';
+// Liga o app a uma coleção (Claude db ou Firestore). Na primeira vez em cada aparelho,
+// junta o que estava salvo só no aparelho com o que já está na nuvem.
+function attach(c,uid){
+  gotDefinitive=false;
+  let firstSync=true;try{firstSync=!localStorage.getItem(SYNC_FLAG+uid)}catch(e){}
+  clearTimeout(loadTimer);
+  loadTimer=setTimeout(()=>{if(!gotDefinitive){mode='offline';setStatus()}},10000);
+  unsub=c.onSnapshot(snap=>{
+    const rs={},rp={};
+    for(const d of snap.docs){
+      if(!d.exists)continue;
+      if(SESS_RE.test(d.id)){const x=clean(d.data(),d.id.replace('helo_',''));if(x)rs[d.id]=x}
+      else{const m=d.id.match(PLAN_RE);if(m){const x=cleanPlan((d.data()||{}).plan);if(x)rp[m[1]]=x}}
+    }
+    if(!snap.metadata.fromCache&&!gotDefinitive){
+      gotDefinitive=true;clearTimeout(loadTimer);mode='cloud';col=c;
+      if(firstSync){
+        for(const k of Object.keys(sessions))if(!rs[k])dirty.add(k);
+        for(const p of Object.keys(plans))if(!rp[p])dirty.add('plano_'+p);
+        try{localStorage.setItem(SYNC_FLAG+uid,'1')}catch(e){}
+      }
+    }
+    for(const id of dirty){
+      const m=id.match(PLAN_RE);
+      if(m){if(plans[m[1]])rp[m[1]]=plans[m[1]];else delete rp[m[1]]}
+      else{if(sessions[id])rs[id]=sessions[id];else delete rs[id]}
+    }
+    if(JSON.stringify([rs,rp])!==JSON.stringify([sessions,plans])){
+      sessions=rs;plans=rp;saveLocal();
+      const a=document.activeElement;if(!(a&&a.tagName==='INPUT'))renderAll();else{renderWeek();updateProgress()}
+    }
+    setStatus();if(col&&dirty.size)flush();
+  },err=>{clearTimeout(loadTimer);mode='local';col=null;setStatus()});
+}
+function detach(){if(unsub){try{unsub()}catch(e){}}unsub=null;col=null;clearTimeout(loadTimer)}
+
+/* ---------- Firebase (versão do GitHub) ---------- */
+const FB_CONFIG={apiKey:"AIzaSyDRynbx1u_giNx6WRr7mdYdel6TG9PgEqc",authDomain:"meu-treino-623b3.firebaseapp.com",projectId:"meu-treino-623b3",storageBucket:"meu-treino-623b3.firebasestorage.app",messagingSenderId:"420343229261",appId:"1:420343229261:web:afdb792a11de10be18a504"};
+const ALLOWED=['danielccamposs@gmail.com','heloisa2306@hotmail.com'];
+const FBV='10.14.1';
+let fbAuth=null, acctHidden=false;
+try{acctHidden=localStorage.getItem('meu-treino-acct-hide')==='1'}catch(e){}
+const loadScript=src=>new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=no;document.head.appendChild(s)});
+const FB_ERR={'auth/invalid-email':'E-mail inválido.','auth/missing-password':'Digite a senha.','auth/weak-password':'A senha precisa ter pelo menos 6 caracteres.',
+  'auth/email-already-in-use':'Esse e-mail já tem conta. Use "Entrar".','auth/invalid-credential':'E-mail ou senha incorretos.','auth/wrong-password':'E-mail ou senha incorretos.',
+  'auth/user-not-found':'Não existe conta com esse e-mail. Use "Criar conta".','auth/too-many-requests':'Muitas tentativas. Espere um pouco e tente de novo.','auth/network-request-failed':'Sem internet. Tente de novo.'};
+function renderAccount(u){
+  const box=document.getElementById('acct'),info=document.getElementById('acctInfo');
+  if(!fbAuth){box.innerHTML='';info.innerHTML='';return}
+  if(u){
+    box.innerHTML='';
+    info.innerHTML=`Sincronizando com a conta <b>${esc(u.email)}</b> · <button id="logout">Sair</button>`;
+    document.getElementById('logout').onclick=()=>fbAuth.signOut();
+    return;
+  }
+  info.innerHTML=acctHidden?'<button id="showAcct">Entrar para sincronizar entre celulares</button>':'';
+  if(acctHidden){box.innerHTML='';document.getElementById('showAcct').onclick=()=>{acctHidden=false;try{localStorage.removeItem('meu-treino-acct-hide')}catch(e){}renderAccount(null);showTab('treino')};return}
+  box.innerHTML=`<div class="acct"><button class="x" id="acX" aria-label="Fechar">×</button>
+    <b>Sincronizar entre celulares</b>
+    <p>Entre com seu e-mail para o histórico aparecer no seu celular e no da Helo. Na primeira vez, toque em <b>Criar conta</b>.</p>
+    <form id="acForm"><input id="acEmail" type="email" autocomplete="username" placeholder="Seu e-mail" required>
+    <input id="acPass" type="password" autocomplete="current-password" placeholder="Senha (mínimo 6 caracteres)" required>
+    <div class="row2"><button type="submit" class="pri" id="acIn">Entrar</button><button type="button" id="acNew">Criar conta</button></div></form>
+    <div class="err" id="acErr"></div><button class="lnk" id="acReset">Esqueci a senha</button></div>`;
+  const em=()=>document.getElementById('acEmail').value.trim().toLowerCase(),pw=()=>document.getElementById('acPass').value;
+  const err=m=>document.getElementById('acErr').textContent=m||'';
+  const check=()=>{if(!ALLOWED.includes(em())){err('Esse e-mail não tem acesso a este app.');return false}return true};
+  const busy=b=>{document.getElementById('acIn').disabled=b;document.getElementById('acNew').disabled=b};
+  document.getElementById('acForm').onsubmit=async e=>{e.preventDefault();err('');if(!check())return;busy(true);
+    try{await fbAuth.signInWithEmailAndPassword(em(),pw())}catch(x){err(FB_ERR[x.code]||'Não foi possível entrar.')}busy(false)};
+  document.getElementById('acNew').onclick=async()=>{err('');if(!check())return;if(pw().length<6){err(FB_ERR['auth/weak-password']);return}busy(true);
+    try{await fbAuth.createUserWithEmailAndPassword(em(),pw())}catch(x){err(FB_ERR[x.code]||'Não foi possível criar a conta.')}busy(false)};
+  document.getElementById('acReset').onclick=async()=>{err('');if(!check())return;
+    try{await fbAuth.sendPasswordResetEmail(em());toast('Enviamos um e-mail para trocar a senha')}catch(x){err(FB_ERR[x.code]||'Não foi possível enviar o e-mail.')}};
+  document.getElementById('acX').onclick=()=>{acctHidden=true;try{localStorage.setItem('meu-treino-acct-hide','1')}catch(e){}renderAccount(null)};
+}
+async function startFirebase(){
+  try{for(const m of ['app','auth','firestore'])await loadScript(`https://www.gstatic.com/firebasejs/${FBV}/firebase-${m}-compat.js`)}
+  catch(e){mode='local';setStatus();return}   // sem internet: continua salvando no aparelho
+  firebase.initializeApp(FB_CONFIG);
+  fbAuth=firebase.auth();
+  const fs=firebase.firestore();
+  fbAuth.onAuthStateChanged(u=>{
+    detach();
+    if(u&&!ALLOWED.includes((u.email||'').toLowerCase())){fbAuth.signOut();toast('Esse e-mail não tem acesso a este app.');return}
+    renderAccount(u);
+    if(u){
+      try{if(!localStorage.getItem('meu-treino-perfil')&&u.email.toLowerCase()===ALLOWED[1]){prof='helo';localStorage.setItem('meu-treino-perfil','helo');renderAll()}}catch(e){}
+      mode='loading';setStatus();attach(fs.collection('meutreino'),u.uid);
+    }else{mode='local';setStatus()}
+  });
+}
+
 /* ---------- início ---------- */
 loadLocal();renderAll();setStatus();
 (async()=>{
-  let gotDefinitive=false;
-  const timer=setTimeout(()=>{if(!gotDefinitive&&mode==='loading'){mode='offline';setStatus()}},10000);
   try{
-    if(!window.claude||!claude.use){clearTimeout(timer);mode='local';setStatus();return}
+    if(!IN_CLAUDE){await startFirebase();return}
     const [db,user]=await Promise.all([claude.use('db'),claude.use('user')]);
     const uid=user?await user.id():null;
-    if(!db||!uid){clearTimeout(timer);mode='local';setStatus();return}
-    const c=db.collection('data/users/'+uid);
-    c.onSnapshot(snap=>{
-      const rs={},rp={};
-      for(const d of snap.docs){
-        if(!d.exists)continue;
-        if(SESS_RE.test(d.id)){const x=clean(d.data(),d.id.replace('helo_',''));if(x)rs[d.id]=x}
-        else{const m=d.id.match(PLAN_RE);if(m){const x=cleanPlan((d.data()||{}).plan);if(x)rp[m[1]]=x}}
-      }
-      if(!snap.metadata.fromCache&&!gotDefinitive){
-        gotDefinitive=true;clearTimeout(timer);if(mode!=='local'){mode='cloud';col=c}
-        if(snap.empty){for(const k of Object.keys(sessions))dirty.add(k);for(const p of Object.keys(plans))dirty.add('plano_'+p)}
-      }
-      for(const id of dirty){
-        const m=id.match(PLAN_RE);
-        if(m){if(plans[m[1]])rp[m[1]]=plans[m[1]];else delete rp[m[1]]}
-        else{if(sessions[id])rs[id]=sessions[id];else delete rs[id]}
-      }
-      if(JSON.stringify([rs,rp])!==JSON.stringify([sessions,plans])){
-        sessions=rs;plans=rp;saveLocal();
-        const a=document.activeElement;if(!(a&&a.tagName==='INPUT'))renderAll();else{renderWeek();updateProgress()}
-      }
-      setStatus();if(col&&dirty.size)flush();
-    },err=>{clearTimeout(timer);mode='local';col=null;setStatus()});
-  }catch(e){clearTimeout(timer);mode='local';setStatus()}
+    if(!db||!uid){mode='local';setStatus();return}
+    attach(db.collection('data/users/'+uid),'claude-'+uid);
+  }catch(e){mode='local';setStatus()}
 })();
 </script>
 </body>
